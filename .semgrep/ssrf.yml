@@ -1,0 +1,40 @@
+# SSRF: исходящие HTTP-запросы на URL, собранный в рантайме (KAMI-3309).
+# kaminari-mcp ходит только на KAMINARI_CLICK_API_URL из конфига. Такой вызов
+# помечается `// nosemgrep: js-ssrf-non-constant-url -- <откуда URL>`.
+rules:
+  - id: js-ssrf-non-constant-url
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Исходящий HTTP-запрос на URL не из строковой константы. Если URL задаёт
+      пользователь или LLM — запрос запрещён: нужен публичный-endpoint guard с
+      проверкой IP и запретом редиректов. Если URL из конфига или кода —
+      `// nosemgrep: js-ssrf-non-constant-url -- <откуда URL>`.
+    patterns:
+      - pattern-either:
+          - pattern: fetch($URL, ...)
+          - pattern: $CLIENT.fetch($URL, ...)
+          - pattern: $CLIENT.get($URL, ...)
+          - pattern: $CLIENT.post($URL, ...)
+          - pattern: $CLIENT.put($URL, ...)
+          - pattern: $CLIENT.patch($URL, ...)
+          - pattern: $CLIENT.delete($URL, ...)
+          - pattern: $CLIENT.head($URL, ...)
+          - pattern: $CLIENT.request($URL, ...)
+          - pattern: $CLIENT.request($M, $URL, ...)
+          - pattern: axios.get($URL, ...)
+          - pattern: axios.post($URL, ...)
+          - pattern: axios.put($URL, ...)
+          - pattern: axios.delete($URL, ...)
+          - pattern: axios.request($URL, ...)
+          - pattern: axios($URL, ...)
+          - pattern: got($URL, ...)
+          - pattern: got.get($URL, ...)
+          - pattern: got.post($URL, ...)
+          - pattern: undici.request($URL, ...)
+          - pattern: undici.fetch($URL, ...)
+          - pattern: http.request($URL, ...)
+          - pattern: http.get($URL, ...)
+          - pattern: https.request($URL, ...)
+          - pattern: https.get($URL, ...)
+      - pattern-not: fetch("...", ...)

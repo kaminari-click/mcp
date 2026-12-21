@@ -28,7 +28,7 @@ function makeServer(): { server: AuthorizationServer; clock: FakeClock } {
 
 function authorize(server: AuthorizationServer, overrides: Record<string, string> = {}): string {
   const result = server.submitAuthorize({
-    client_id: "client-1",
+    client_id: String(server.register({ redirect_uris: [REDIRECT] }).body["client_id"]),
     redirect_uri: REDIRECT,
     state: "st4te",
     code_challenge: computeS256Challenge(VERIFIER),
@@ -96,61 +96,84 @@ describe("dynamic client registration", () => {
 describe("authorize page", () => {
   const validQuery = {
     response_type: "code",
-    client_id: "client-1",
+    client_id: "",
     redirect_uri: REDIRECT,
     state: "st4te",
     code_challenge: computeS256Challenge(VERIFIER),
     code_challenge_method: "S256",
   };
 
+  function registeredQuery(server: AuthorizationServer): typeof validQuery {
+    const clientId = String(server.register({ redirect_uris: [REDIRECT] }).body["client_id"]);
+    return { ...validQuery, client_id: clientId };
+  }
+
   it("renders the token form with hidden fields", () => {
     const { server } = makeServer();
-    const page = server.renderAuthorizePage(validQuery);
+    const page = server.renderAuthorizePage(registeredQuery(server));
     expect(page.status).toBe(200);
     expect(page.html).toContain('name="token"');
     expect(page.html).toContain('value="st4te"');
     expect(page.html).toContain("Connect Kaminari Click");
   });
 
+  it("names the redirect host the token will be sent to", () => {
+    const { server } = makeServer();
+    expect(server.renderAuthorizePage(registeredQuery(server)).html).toContain(
+      "client.example.com"
+    );
+  });
+
+  it("rejects an unregistered or mismatched client", () => {
+    const { server } = makeServer();
+    expect(server.submitAuthorize({ ...validQuery, token: AGENT_TOKEN }).kind).toBe("error");
+    const registered = server.register({ redirect_uris: ["https://other.example.com/cb"] });
+    const clientId = String(registered.body["client_id"]);
+    expect(
+      server.submitAuthorize({ ...validQuery, client_id: clientId, token: AGENT_TOKEN }).kind
+    ).toBe("error");
+  });
+
   it("escapes HTML in echoed parameters", () => {
     const { server } = makeServer();
-    const page = server.renderAuthorizePage({ ...validQuery, state: '"><script>x</script>' });
+    const page = server.renderAuthorizePage({
+      ...registeredQuery(server),
+      state: '"><script>x</script>',
+    });
     expect(page.html).not.toContain("<script>x</script>");
     expect(page.html).toContain("&lt;script&gt;");
   });
 
   it("renders without a state parameter", () => {
     const { server } = makeServer();
-    const page = server.renderAuthorizePage({
-      response_type: validQuery.response_type,
-      client_id: validQuery.client_id,
-      redirect_uri: validQuery.redirect_uri,
-      code_challenge: validQuery.code_challenge,
-      code_challenge_method: validQuery.code_challenge_method,
-    });
+    const { state, ...withState } = registeredQuery(server);
+    const page = server.renderAuthorizePage({ ...withState, state: undefined });
+    void state;
     expect(page.status).toBe(200);
     expect(page.html).toContain('name="state" value=""');
   });
 
   it("rejects invalid queries", () => {
     const { server } = makeServer();
-    expect(server.renderAuthorizePage({ ...validQuery, response_type: "token" }).status).toBe(400);
-    expect(server.renderAuthorizePage({ ...validQuery, client_id: "" }).status).toBe(400);
-    expect(server.renderAuthorizePage({ ...validQuery, redirect_uri: "javascript:x" }).status).toBe(
+    const query = registeredQuery(server);
+    expect(server.renderAuthorizePage({ ...query, response_type: "token" }).status).toBe(400);
+    expect(server.renderAuthorizePage({ ...query, client_id: "" }).status).toBe(400);
+    expect(server.renderAuthorizePage({ ...query, redirect_uri: "javascript:x" }).status).toBe(400);
+    expect(
+      server.renderAuthorizePage({ ...query, redirect_uri: "https://evil.example/cb" }).status
+    ).toBe(400);
+    expect(server.renderAuthorizePage({ ...query, code_challenge: "" }).status).toBe(400);
+    expect(server.renderAuthorizePage({ ...query, code_challenge_method: "plain" }).status).toBe(
       400
     );
-    expect(server.renderAuthorizePage({ ...validQuery, code_challenge: "" }).status).toBe(400);
-    expect(
-      server.renderAuthorizePage({ ...validQuery, code_challenge_method: "plain" }).status
-    ).toBe(400);
   });
 });
 
 describe("authorize submit", () => {
   it("redirects with code and state", () => {
-    const { server } = makeServer();
+    const server = registeredServerFactory(makeServer().server);
     const result = server.submitAuthorize({
-      client_id: "client-1",
+      client_id: "ignored",
       redirect_uri: REDIRECT,
       state: "st4te",
       code_challenge: computeS256Challenge(VERIFIER),
@@ -166,7 +189,7 @@ describe("authorize submit", () => {
   });
 
   it("omits state when empty", () => {
-    const { server } = makeServer();
+    const server = registeredServerFactory(makeServer().server);
     const result = server.submitAuthorize({
       client_id: "client-1",
       redirect_uri: REDIRECT,
@@ -180,9 +203,9 @@ describe("authorize submit", () => {
   });
 
   it("rejects a personal API token without isAgent", () => {
-    const { server } = makeServer();
+    const server = registeredServerFactory(makeServer().server);
     const result = server.submitAuthorize({
-      client_id: "client-1",
+      client_id: "ignored",
       redirect_uri: REDIRECT,
       state: "st4te",
       code_challenge: computeS256Challenge(VERIFIER),
@@ -193,9 +216,9 @@ describe("authorize submit", () => {
   });
 
   it("rejects a too-short token and invalid request fields", () => {
-    const { server } = makeServer();
+    const server = registeredServerFactory(makeServer().server);
     const base = {
-      client_id: "client-1",
+      client_id: "ignored",
       redirect_uri: REDIRECT,
       code_challenge: computeS256Challenge(VERIFIER),
       code_challenge_method: "S256",
@@ -205,18 +228,31 @@ describe("authorize submit", () => {
     expect(
       server.submitAuthorize({ ...base, token: "long-enough-token", redirect_uri: "bad" }).kind
     ).toBe("error");
+    expect(server.submitAuthorize({ ...base, token: AGENT_TOKEN, state: "st4te" }).kind).toBe(
+      "redirect"
+    );
   });
 });
+
+function registeredServerFactory(server: AuthorizationServer): AuthorizationServer {
+  const clientId = String(server.register({ redirect_uris: [REDIRECT] }).body["client_id"]);
+  return {
+    ...server,
+    submitAuthorize: (form) => server.submitAuthorize({ ...form, client_id: clientId }),
+  };
+}
 
 describe("pending-code cap", () => {
   it("evicts the oldest code beyond maxPendingCodes", () => {
     const clock = createFakeClock();
-    const server = createAuthorizationServer({
-      issuerUrl: ISSUER,
-      clock,
-      jwtKey: JWT_KEY,
-      maxPendingCodes: 2,
-    });
+    const server = registeredServerFactory(
+      createAuthorizationServer({
+        issuerUrl: ISSUER,
+        clock,
+        jwtKey: JWT_KEY,
+        maxPendingCodes: 2,
+      })
+    );
     const first = authorize(server);
     const second = authorize(server);
     const third = authorize(server); // sweeping happens on the next submit

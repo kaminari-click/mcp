@@ -21,6 +21,8 @@ import { verifyS256 } from "./pkce.js";
 const CODE_TTL_MS = 5 * 60 * 1000;
 /** Default cap on outstanding codes — drops the oldest beyond this. */
 const DEFAULT_MAX_PENDING_CODES = 10_000;
+/** Cap on registered OAuth clients (DCR is unauthenticated) — drops the oldest beyond this. */
+const MAX_REGISTERED_CLIENTS = 100_000;
 
 export type OAuthMetadata = Readonly<Record<string, unknown>>;
 
@@ -54,6 +56,10 @@ interface PendingCode {
   readonly expiresAtMs: number;
 }
 
+interface RegisteredClient {
+  readonly redirectUris: readonly string[];
+}
+
 export interface AuthorizationServer {
   buildAuthorizationServerMetadata(): OAuthMetadata;
   buildProtectedResourceMetadata(resource: string, metadataUrl: string): OAuthMetadata;
@@ -63,13 +69,19 @@ export interface AuthorizationServer {
   exchangeToken(form: Readonly<Record<string, string>>): TokenResult;
 }
 
-function validateAuthorizeQuery(query: AuthorizeQuery): string | undefined {
+function validateAuthorizeQuery(
+  query: AuthorizeQuery,
+  isRegistered: (clientId: string, redirectUri: string) => boolean
+): string | undefined {
   if (query.response_type !== "code") return "response_type must be 'code'.";
   if (query.client_id === undefined || query.client_id.length === 0) {
     return "client_id is required.";
   }
   if (query.redirect_uri === undefined || !isSafeRedirectUri(query.redirect_uri)) {
     return "redirect_uri must be a valid https:// URL (or http://localhost / custom scheme).";
+  }
+  if (!isRegistered(query.client_id, query.redirect_uri)) {
+    return "client_id is unknown or redirect_uri was not registered for this client.";
   }
   if (query.code_challenge === undefined || query.code_challenge.length === 0) {
     return "code_challenge is required (PKCE S256).";
@@ -116,6 +128,18 @@ export function createAuthorizationServer(deps: {
   const jwtAlg = deps.jwtAlg ?? "HS256";
   const maxPendingCodes = deps.maxPendingCodes ?? DEFAULT_MAX_PENDING_CODES;
   const pendingCodes = new Map<string, PendingCode>();
+  const clients = new Map<string, RegisteredClient>();
+
+  function isRegistered(clientId: string, redirectUri: string): boolean {
+    return clients.get(clientId)?.redirectUris.includes(redirectUri) ?? false;
+  }
+
+  function sweepClients(): void {
+    for (const oldest of clients.keys()) {
+      if (clients.size <= MAX_REGISTERED_CLIENTS) break;
+      clients.delete(oldest);
+    }
+  }
 
   function sweepExpired(): void {
     const now = clock.nowMs();
@@ -167,10 +191,13 @@ export function createAuthorizationServer(deps: {
           },
         };
       }
+      const clientId = randomUUID();
+      sweepClients();
+      clients.set(clientId, { redirectUris });
       return {
         status: 201,
         body: {
-          client_id: randomUUID(),
+          client_id: clientId,
           redirect_uris: redirectUris,
           token_endpoint_auth_method: "none",
           grant_types: ["authorization_code"],
@@ -180,13 +207,14 @@ export function createAuthorizationServer(deps: {
     },
 
     renderAuthorizePage(query: AuthorizeQuery): { status: number; html: string } {
-      const validationError = validateAuthorizeQuery(query);
+      const validationError = validateAuthorizeQuery(query, isRegistered);
       if (validationError !== undefined) {
         return {
           status: 400,
           html: `<!doctype html><html><body><h1>Invalid request</h1><p>${escapeHtml(validationError)}</p></body></html>`,
         };
       }
+      const redirectHost = escapeHtml(new URL(query.redirect_uri ?? "").host);
       const hidden = (name: string, value: string): string =>
         `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`;
       const html = [
@@ -199,6 +227,7 @@ export function createAuthorizationServer(deps: {
         "<h2>Connect Kaminari Click</h2>",
         "<p>Paste your MCP / Agent token from the Kaminari Click account settings. ",
         "The token is passed to your AI client and is never stored by this server.</p>",
+        `<p>The token will be sent to <strong>${redirectHost}</strong>.</p>`,
         '<form method="POST" action="/authorize">',
         '<input type="password" name="token" placeholder="MCP / Agent token" required autofocus>',
         hidden("client_id", query.client_id ?? ""),
@@ -213,14 +242,17 @@ export function createAuthorizationServer(deps: {
     },
 
     submitAuthorize(form: Readonly<Record<string, string>>): AuthorizeSubmitResult {
-      const validationError = validateAuthorizeQuery({
-        response_type: "code",
-        client_id: form["client_id"],
-        redirect_uri: form["redirect_uri"],
-        state: form["state"],
-        code_challenge: form["code_challenge"],
-        code_challenge_method: form["code_challenge_method"],
-      });
+      const validationError = validateAuthorizeQuery(
+        {
+          response_type: "code",
+          client_id: form["client_id"],
+          redirect_uri: form["redirect_uri"],
+          state: form["state"],
+          code_challenge: form["code_challenge"],
+          code_challenge_method: form["code_challenge_method"],
+        },
+        isRegistered
+      );
       if (validationError !== undefined) {
         return { kind: "error", status: 400, message: validationError };
       }

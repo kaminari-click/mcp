@@ -9,6 +9,7 @@ interface Captured {
   url: string;
   method: string;
   headers: Record<string, string>;
+  redirect?: string;
   body?: string;
 }
 
@@ -23,6 +24,7 @@ function makeGateway(responder: (url: string, init: RequestInit) => Response | P
       url,
       method: init?.method ?? "GET",
       headers: (init?.headers ?? {}) as Record<string, string>,
+      ...(init?.redirect !== undefined ? { redirect: init.redirect } : {}),
       ...(typeof init?.body === "string" ? { body: init.body } : {}),
     });
     return responder(url, init ?? {});
@@ -98,6 +100,14 @@ describe("createHttpApiGateway", () => {
     const { gateway } = makeGateway(() => new Response("", { status: 200 }));
     const result = await gateway.listReports();
     expect(result._unsafeUnwrapErr().kind).toBe("upstream");
+  });
+
+  it("never follows redirects in either call path", async () => {
+    const { gateway, captured } = makeGateway(() => jsonResponse({ code: 200, data: [] }));
+    await gateway.getStatFields();
+    await gateway.downloadDatabase({ kind: "ip_bot", maxLines: 1 });
+    expect(captured).toHaveLength(2);
+    expect(captured.every((c) => c.redirect === "error")).toBe(true);
   });
 
   it("maps network failures", async () => {

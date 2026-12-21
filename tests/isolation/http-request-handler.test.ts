@@ -349,6 +349,23 @@ describe("OAuth flow over HTTP", () => {
     });
   });
 
+  it("refuses an authorize page for a redirect_uri the client never registered", async () => {
+    const reg = await fetch(`${mcpUrl}/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ redirect_uris: ["https://chat.example.com/cb"] }),
+    });
+    const { client_id } = (await reg.json()) as { client_id: string };
+    const challenge = computeS256Challenge("test-verifier-string-with-enough-entropy");
+    const page = await fetch(
+      `${mcpUrl}/authorize?response_type=code&client_id=${client_id}` +
+        `&redirect_uri=${encodeURIComponent("https://evil.example/cb")}` +
+        `&code_challenge=${challenge}&code_challenge_method=S256`
+    );
+    expect(page.status).toBe(400);
+    expect(await page.text()).not.toContain('name="token"');
+  });
+
   it("renders an error page for a bad authorize submit", async () => {
     const submit = await fetch(`${mcpUrl}/authorize`, {
       method: "POST",

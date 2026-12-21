@@ -4,7 +4,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["dist/**", "dist-mcpb/**", "coverage/**", "node_modules/**", "scripts/**"],
+    ignores: [
+      "dist/**",
+      "dist-mcpb/**",
+      "coverage/**",
+      "node_modules/**",
+      "scripts/**",
+      ".semgrep/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
