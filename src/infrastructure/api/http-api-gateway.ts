@@ -66,6 +66,7 @@ export function createHttpApiGateway(deps: HttpApiGatewayDeps): ApiGateway {
     let response: Response;
     try {
       response = await fetchImpl(`${base}${path}`, {
+        redirect: "error",
         method,
         headers: {
           accept: "application/json",
@@ -168,6 +169,7 @@ export function createHttpApiGateway(deps: HttpApiGatewayDeps): ApiGateway {
       let response: Response;
       try {
         response = await fetchImpl(`${base}${path}`, {
+          redirect: "error",
           method: "GET",
           headers: {
             authorization: bearer.toAuthorizationHeader(),

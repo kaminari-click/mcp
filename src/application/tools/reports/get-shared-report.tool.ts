@@ -13,7 +13,7 @@ import type { ToolError } from "../_shared/tool-result.js";
 const InputShape = {
   report_key: z
     .string()
-    .min(1)
+    .regex(/^[A-Za-z0-9_-]+$/, "Share key may only contain letters, digits, '-' and '_'.")
     .max(64)
     .describe("Share key — the reportKey value from a share URL."),
 } as const;

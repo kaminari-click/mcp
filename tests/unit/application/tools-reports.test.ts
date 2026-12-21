@@ -149,4 +149,11 @@ describe("get_shared_report", () => {
       "not-found"
     );
   });
+
+  it.each(["..", "a/b", "a?x=1", "a b"])(
+    "rejects a report_key outside the key alphabet: %j",
+    (key) => {
+      expect(getSharedReportTool.inputSchema.safeParse({ report_key: key }).success).toBe(false);
+    }
+  );
 });
