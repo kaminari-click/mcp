@@ -276,6 +276,33 @@ describe("pending-code cap", () => {
   });
 });
 
+describe("registered-client cap", () => {
+  it("evicts the oldest client beyond maxRegisteredClients", () => {
+    const server = createAuthorizationServer({
+      issuerUrl: ISSUER,
+      clock: createFakeClock(),
+      jwtKey: JWT_KEY,
+      maxRegisteredClients: 2,
+    });
+    const first = String(server.register({ redirect_uris: [REDIRECT] }).body["client_id"]);
+    server.register({ redirect_uris: [REDIRECT] });
+    // Sweeping happens on the next registration; `first` is evicted by the cap.
+    const third = String(server.register({ redirect_uris: [REDIRECT] }).body["client_id"]);
+    server.register({ redirect_uris: [REDIRECT] });
+    const submit = (clientId: string) =>
+      server.submitAuthorize({
+        client_id: clientId,
+        redirect_uri: REDIRECT,
+        state: "st4te",
+        code_challenge: computeS256Challenge(VERIFIER),
+        code_challenge_method: "S256",
+        token: AGENT_TOKEN,
+      }).kind;
+    expect(submit(first)).toBe("error");
+    expect(submit(third)).toBe("redirect");
+  });
+});
+
 describe("token exchange", () => {
   it("returns the pasted API token for a valid code + verifier", () => {
     const { server } = makeServer();

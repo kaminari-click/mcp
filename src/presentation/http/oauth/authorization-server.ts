@@ -121,12 +121,14 @@ export function createAuthorizationServer(deps: {
   readonly jwtAlg?: string;
   /** Overridable in tests; production uses the default. */
   readonly maxPendingCodes?: number;
+  readonly maxRegisteredClients?: number;
 }): AuthorizationServer {
   const issuer = deps.issuerUrl.replace(/\/+$/, "");
   const { clock } = deps;
   const jwtKey = deps.jwtKey;
   const jwtAlg = deps.jwtAlg ?? "HS256";
   const maxPendingCodes = deps.maxPendingCodes ?? DEFAULT_MAX_PENDING_CODES;
+  const maxRegisteredClients = deps.maxRegisteredClients ?? MAX_REGISTERED_CLIENTS;
   const pendingCodes = new Map<string, PendingCode>();
   const clients = new Map<string, RegisteredClient>();
 
@@ -136,7 +138,7 @@ export function createAuthorizationServer(deps: {
 
   function sweepClients(): void {
     for (const oldest of clients.keys()) {
-      if (clients.size <= MAX_REGISTERED_CLIENTS) break;
+      if (clients.size <= maxRegisteredClients) break;
       clients.delete(oldest);
     }
   }
